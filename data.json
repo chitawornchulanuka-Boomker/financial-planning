@@ -2,7 +2,8 @@
   "monthly_records": {
     "Month 1 (ส.ค. 26)": {
       "checklist": {
-        "p1_fortress": true
+        "p1_fortress": true,
+        "p2_ammo": true
       },
       "actual_payments": {}
     },
