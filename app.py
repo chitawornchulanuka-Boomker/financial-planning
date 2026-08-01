@@ -8,6 +8,10 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 import numpy as np
+import base64
+import json
+import requests
+import threading
 
 # Set page config for wide HUD view
 st.set_page_config(
@@ -37,9 +41,67 @@ month_labels = [
     "Month 13 (ส.ค. 27)", "Month 14 (ก.ย. 27)", "Month 15 (ต.ค. 27)", "Month 16 (พ.ย. 27)", "Month 17 (ธ.ค. 27)", "Month 18 (ม.ค. 28)"
 ]
 
+GITHUB_REPO = "chitawornchulanuka-Boomker/financial-planning"
+FILE_PATH = "data.json"
+
+def get_github_headers(token):
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"
+    }
+
+def load_from_github(token):
+    try:
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{FILE_PATH}"
+        r = requests.get(url, headers=get_github_headers(token), timeout=5)
+        if r.status_code == 200:
+            data = r.json()
+            content_b64 = data["content"]
+            content_str = base64.b64decode(content_b64).decode("utf-8")
+            return json.loads(content_str), data["sha"]
+    except Exception:
+        pass
+    return None, None
+
+def save_to_github(token, data_dict):
+    try:
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{FILE_PATH}"
+        _, existing_sha = load_from_github(token)
+        content_bytes = json.dumps(data_dict, ensure_ascii=False, indent=2).encode("utf-8")
+        content_b64 = base64.b64encode(content_bytes).decode("utf-8")
+        payload = {
+            "message": "Update financial records database [skip ci]",
+            "content": content_b64
+        }
+        if existing_sha:
+            payload["sha"] = existing_sha
+        requests.put(url, headers=get_github_headers(token), json=payload, timeout=5)
+    except Exception:
+        pass
+
+def save_data_auto():
+    if "GITHUB_TOKEN" in st.secrets:
+        token = st.secrets["GITHUB_TOKEN"]
+        backup_data = {
+            "monthly_records": st.session_state.monthly_records,
+            "freelance_list": st.session_state.freelance_list,
+            "liabilities_list": st.session_state.liabilities_list
+        }
+        thread = threading.Thread(target=save_to_github, args=(token, backup_data))
+        thread.start()
+
 # ==========================================
 # SESSION STATE INITIALIZATION
 # ==========================================
+if "GITHUB_TOKEN" in st.secrets and "github_loaded" not in st.session_state:
+    loaded_data, _ = load_from_github(st.secrets["GITHUB_TOKEN"])
+    if loaded_data:
+        st.session_state.monthly_records = loaded_data.get("monthly_records", {})
+        st.session_state.freelance_list = loaded_data.get("freelance_list", default_freelance)
+        st.session_state.liabilities_list = loaded_data.get("liabilities_list", default_liabilities)
+    st.session_state.github_loaded = True
+
 if "freelance_list" not in st.session_state:
     st.session_state.freelance_list = default_freelance
 
@@ -49,7 +111,6 @@ if "liabilities_list" not in st.session_state:
 if "monthly_records" not in st.session_state:
     st.session_state.monthly_records = {}
 
-# Initialize empty records for all 18 months
 for label in month_labels:
     if label not in st.session_state.monthly_records:
         st.session_state.monthly_records[label] = {
@@ -73,6 +134,7 @@ def edit_freelance_dialog(idx, job):
                 "Expected Amount (฿)": edit_amt,
                 "Volatility Risk (%)": edit_risk
             }
+            save_data_auto()
             st.rerun()
         else:
             st.error("กรุณาระบุชื่อภารกิจ")
@@ -96,6 +158,7 @@ def edit_debt_dialog(idx, debt):
                 "Start Month": edit_debt_start,
                 "Payoff Priority": edit_debt_priority
             }
+            save_data_auto()
             st.rerun()
         else:
             st.error("กรุณาระบุชื่อหนี้สิน")
@@ -364,7 +427,26 @@ with tab1:
 with tab2:
     st.markdown("### ⚙️ Financial Data Input Center")
     
-    st.markdown("#### 💾 สำรองและกู้คืนข้อมูล (Backup & Restore)")
+    if "GITHUB_TOKEN" not in st.secrets:
+        st.markdown("""
+        <div style="background: rgba(245, 158, 11, 0.08); border: 1.2px solid rgba(245, 158, 11, 0.3); border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem;">
+            <span style="color: #F59E0B; font-weight: bold; font-family: monospace;">🔒 เปิดระบบบันทึกอัตโนมัติ (Auto-Save to GitHub)</span>
+            <p style="font-size: 0.8rem; color: #94A3B8; margin-top: 4px; line-height: 1.5; margin-bottom: 0;">
+                เพื่อใช้งานระบบบันทึกอัตโนมัติแบบเรียลไทม์ (Auto-Save) โดยไม่ต้องดาวน์โหลดไฟล์ ให้ทำตามนี้:<br>
+                1. สร้างคีย์ Token บนเว็บ GitHub (เลือกสิทธิ์ repo เท่านั้น)<br>
+                2. นำไปตั้งค่าที่หน้าควบคุม Streamlit Cloud Settings -> Secrets -> พิมพ์ <code>GITHUB_TOKEN = "รหัสคีย์ของคุณ"</code> และกด Save
+            </p>
+        </div>
+        """, unsafe_allow_html=True)
+    else:
+        st.markdown("""
+        <div style="background: rgba(57, 231, 137, 0.08); border: 1.2px solid rgba(57, 231, 137, 0.3); border-radius: 8px; padding: 0.75rem; margin-bottom: 1.5rem;">
+            <span style="color: #39E789; font-weight: bold; font-family: monospace;">🔑 ระบบ AUTO-SAVE เปิดใช้งานแล้ว</span>
+            <p style="font-size: 0.75rem; color: #94A3B8; margin-top: 2px; margin-bottom: 0;">ทุกการแก้ไขจะถูกบันทึกสำรองกลับเข้า GitHub ของคุณในเบื้องหลังโดยอัตโนมัติ</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("#### 💾 สำรองและกู้คืนข้อมูลแบบแมนนวล (Manual Backup & Restore)")
     col_bak1, col_bak2 = st.columns(2)
     with col_bak1:
         import json
@@ -433,6 +515,7 @@ with tab2:
                     with col_b2:
                         if st.button("🗑️", key=f"del_free_{idx}", use_container_width=True, help="ลบงานเสริม"):
                             st.session_state.freelance_list.pop(idx)
+                            save_data_auto()
                             st.rerun()
                         
         # Add new job expander
@@ -447,6 +530,7 @@ with tab2:
                         "Expected Amount (฿)": new_job_amt,
                         "Volatility Risk (%)": new_job_risk
                     })
+                    save_data_auto()
                     st.rerun()
                 else:
                     st.error("กรุณาระบุชื่อภารกิจ/งานฟรีแลนซ์")
@@ -487,6 +571,7 @@ with tab2:
                     with col_b2:
                         if st.button("🗑️", key=f"del_debt_{idx}", use_container_width=True, help="ลบรายการหนี้"):
                             st.session_state.liabilities_list.pop(idx)
+                            save_data_auto()
                             st.rerun()
                         
         # Add new debt expander
@@ -508,6 +593,7 @@ with tab2:
                         "Start Month": new_debt_start,
                         "Payoff Priority": new_debt_priority
                     })
+                    save_data_auto()
                     st.rerun()
                 else:
                     st.error("กรุณาระบุชื่อบัญชี/รายการหนี้สิน")
@@ -807,6 +893,7 @@ with tab1_container:
                 new_done = st.checkbox("", value=is_done, key=f"run_chk_{t['id']}_{active_month_str}", label_visibility="collapsed")
                 if new_done != is_done:
                     st.session_state.monthly_records[active_month_str]["checklist"][t["id"]] = new_done
+                    save_data_auto()
                     st.rerun()
                     
             with row_c2:
@@ -829,6 +916,7 @@ with tab1_container:
                 )
                 if new_actual != current_actual:
                     st.session_state.monthly_records[active_month_str]["actual_payments"][t["pocket_name"]] = new_actual
+                    save_data_auto()
                     st.rerun()
                     
             with row_c4:
