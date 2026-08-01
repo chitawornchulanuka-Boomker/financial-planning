@@ -363,6 +363,41 @@ with tab1:
 
 with tab2:
     st.markdown("### ⚙️ Financial Data Input Center")
+    
+    st.markdown("#### 💾 สำรองและกู้คืนข้อมูล (Backup & Restore)")
+    col_bak1, col_bak2 = st.columns(2)
+    with col_bak1:
+        import json
+        backup_data = {
+            "monthly_records": st.session_state.monthly_records,
+            "freelance_list": st.session_state.freelance_list,
+            "liabilities_list": st.session_state.liabilities_list
+        }
+        backup_json = json.dumps(backup_data, ensure_ascii=False, indent=2)
+        st.download_button(
+            label="📥 ดาวน์โหลดไฟล์สำรองข้อมูล (Backup JSON)",
+            data=backup_json,
+            file_name="cosmic_wealth_backup.json",
+            mime="application/json",
+            use_container_width=True
+        )
+    with col_bak2:
+        uploaded_file = st.file_uploader("นำเข้าไฟล์สำรองข้อมูล (Restore JSON)", type=["json"], label_visibility="collapsed")
+        if uploaded_file is not None:
+            try:
+                loaded_data = json.load(uploaded_file)
+                if "monthly_records" in loaded_data:
+                    st.session_state.monthly_records = loaded_data["monthly_records"]
+                if "freelance_list" in loaded_data:
+                    st.session_state.freelance_list = loaded_data["freelance_list"]
+                if "liabilities_list" in loaded_data:
+                    st.session_state.liabilities_list = loaded_data["liabilities_list"]
+                st.success("นำเข้าข้อมูลสำเร็จ!")
+                st.rerun()
+            except Exception as e:
+                st.error(f"เกิดข้อผิดพลาดในการโหลดไฟล์: {e}")
+                
+    st.markdown("---")
     st.markdown("คลิกแก้ไขบนการ์ดด้านล่างนี้เพื่อเปิดหน้าต่าง Modal Popup ในการปรับปรุงรายละเอียด")
     
     col_ed1, col_ed2 = st.columns(2)
