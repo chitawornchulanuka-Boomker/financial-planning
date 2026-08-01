@@ -3,7 +3,8 @@
     "Month 1 (ส.ค. 26)": {
       "checklist": {
         "p1_fortress": true,
-        "p2_ammo": true
+        "p2_ammo": true,
+        "p6_happiness": true
       },
       "actual_payments": {}
     },
