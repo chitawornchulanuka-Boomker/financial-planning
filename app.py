@@ -12,6 +12,7 @@ import base64
 import json
 import requests
 import threading
+import urllib.parse
 
 # Set page config for wide HUD view
 st.set_page_config(
@@ -22,10 +23,59 @@ st.set_page_config(
 )
 
 # ==========================================
+# PROMPTPAY EMVCO DYNAMIC QR GENERATOR
+# ==========================================
+def generate_promptpay_qr_url(target, amount=None):
+    if not target:
+        target = "0812345678"
+    target = str(target).replace("-", "").replace(" ", "").strip()
+    if len(target) == 10 and target.startswith("0"):
+        formatted_target = "0066" + target[1:]
+        target_type = "01"
+    elif len(target) == 13:
+        formatted_target = target
+        target_type = "02"
+    else:
+        formatted_target = target
+        target_type = "01"
+        
+    aid = "A000000677010111"
+    subtag_aid = f"00{len(aid):02d}{aid}"
+    subtag_target = f"{target_type}{len(formatted_target):02d}{formatted_target}"
+    tag29_value = subtag_aid + subtag_target
+    tag29 = f"29{len(tag29_value):02d}{tag29_value}"
+    
+    tag00 = "000201"
+    tag01 = "010212" if amount is not None and amount > 0 else "010211"
+    tag58 = "5802TH"
+    tag53 = "5303764"
+    
+    tag54 = ""
+    if amount is not None and amount > 0:
+        amt_str = f"{amount:.2f}"
+        tag54 = f"54{len(amt_str):02d}{amt_str}"
+        
+    data_to_crc = tag00 + tag01 + tag29 + tag58 + tag53 + tag54 + "6304"
+    
+    crc = 0xFFFF
+    for ch in data_to_crc.encode("utf-8"):
+        crc ^= (ch << 8)
+        for _ in range(8):
+            if (crc & 0x8000):
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    crc_hex = f"{crc:04X}"
+    payload = data_to_crc + crc_hex
+    
+    return f"https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data={urllib.parse.quote(payload)}"
+
+# ==========================================
 # DEFAULT DATA DEFINITIONS (TIMELINE STARTS AUGUST 26)
 # ==========================================
 default_freelance = [
-    {"Job Name": "Freelance Design", "Expected Amount (฿)": 4000.0, "Volatility Risk (%)": 50.0}
+    {"Job Name": "Freelance Design", "Expected Amount (฿)": 4000.0, "Volatility Risk (%)": 50.0},
+    {"Job Name": "OT Income", "Expected Amount (฿)": 0.0, "Volatility Risk (%)": 0.0}
 ]
 
 default_liabilities = [
@@ -33,6 +83,16 @@ default_liabilities = [
     {"Debt Name": "P.4 Mom's Angel Investor", "Current Balance (฿)": 18000.0, "Interest Rate (% p.a.)": 0.0, "Normal Payment (฿)": 1330.0, "Start Month": 6, "Payoff Priority": 2},
     {"Debt Name": "Car Loan", "Current Balance (฿)": 448565.0, "Interest Rate (% p.a.)": 0.0, "Normal Payment (฿)": 4300.0, "Start Month": 1, "Payoff Priority": 3}
 ]
+
+default_recipient_info = {
+    "Fuel & Fortress": {"type": "พร้อมเพย์", "target": "0812345678"},
+    "Daily Ammo": {"type": "พร้อมเพย์", "target": "0812345678"},
+    "Emergency Parachute": {"type": "พร้อมเพย์", "target": "0812345678"},
+    "Happiness Tank": {"type": "พร้อมเพย์", "target": "0812345678"},
+    "P.3 Kbnk Boss Fight": {"type": "พร้อมเพย์", "target": "0812345678"},
+    "P.4 Mom's Angel Investor": {"type": "พร้อมเพย์", "target": "0812345678"},
+    "Car Loan": {"type": "พร้อมเพย์", "target": "0812345678"}
+}
 
 # Timeline shifted to start in August 2026 immediately
 month_labels = [
@@ -80,26 +140,68 @@ def save_to_github(token, data_dict):
     except Exception:
         pass
 
+def get_secret(key):
+    try:
+        return st.secrets.get(key, None)
+    except Exception:
+        return None
+
 def save_data_auto():
-    if "GITHUB_TOKEN" in st.secrets:
-        token = st.secrets["GITHUB_TOKEN"]
+    token = get_secret("GITHUB_TOKEN")
+    if token:
         backup_data = {
             "monthly_records": st.session_state.monthly_records,
             "freelance_list": st.session_state.freelance_list,
-            "liabilities_list": st.session_state.liabilities_list
+            "liabilities_list": st.session_state.liabilities_list,
+            "annual_income_inputs": st.session_state.annual_income_inputs,
+            "annual_expense_inputs": st.session_state.annual_expense_inputs,
+            "annual_deduction_inputs": st.session_state.annual_deduction_inputs,
+            "recipient_info": st.session_state.recipient_info
         }
         thread = threading.Thread(target=save_to_github, args=(token, backup_data))
         thread.start()
 
 # ==========================================
+# DEFAULT ANNUAL PLAN DATA DEFINITIONS
+# ==========================================
+default_annual_income = {
+    "40(1)": {"val": 324000.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(2)": {"val": 48000.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(3)": {"val": 0.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(4)": {"val": 0.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(5)": {"val": 0.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(6)": {"val": 0.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(7)": {"val": 0.0, "deduct_type": "เหมา", "actual_exp": 0.0},
+    "40(8)": {"val": 0.0, "deduct_type": "เหมา", "actual_exp": 0.0}
+}
+default_annual_expense = {
+    "fixed": 164040.0,
+    "variable": 208500.0,
+    "debt_interest": 0.0
+}
+default_annual_deductions = {
+    "social_security": 9000.0,
+    "life_insurance": 0.0,
+    "health_insurance": 0.0,
+    "ssf": 0.0,
+    "rmf": 0.0,
+    "thaiesg": 0.0
+}
+
+# ==========================================
 # SESSION STATE INITIALIZATION
 # ==========================================
-if "GITHUB_TOKEN" in st.secrets and "github_loaded" not in st.session_state:
-    loaded_data, _ = load_from_github(st.secrets["GITHUB_TOKEN"])
+token = get_secret("GITHUB_TOKEN")
+if token and "github_loaded" not in st.session_state:
+    loaded_data, _ = load_from_github(token)
     if loaded_data:
         st.session_state.monthly_records = loaded_data.get("monthly_records", {})
         st.session_state.freelance_list = loaded_data.get("freelance_list", default_freelance)
         st.session_state.liabilities_list = loaded_data.get("liabilities_list", default_liabilities)
+        st.session_state.annual_income_inputs = loaded_data.get("annual_income_inputs", default_annual_income)
+        st.session_state.annual_expense_inputs = loaded_data.get("annual_expense_inputs", default_annual_expense)
+        st.session_state.annual_deduction_inputs = loaded_data.get("annual_deduction_inputs", default_annual_deductions)
+        st.session_state.recipient_info = loaded_data.get("recipient_info", default_recipient_info)
     st.session_state.github_loaded = True
 
 if "freelance_list" not in st.session_state:
@@ -108,8 +210,20 @@ if "freelance_list" not in st.session_state:
 if "liabilities_list" not in st.session_state:
     st.session_state.liabilities_list = default_liabilities
 
+if "recipient_info" not in st.session_state:
+    st.session_state.recipient_info = default_recipient_info
+
 if "monthly_records" not in st.session_state:
     st.session_state.monthly_records = {}
+
+if "annual_income_inputs" not in st.session_state:
+    st.session_state.annual_income_inputs = default_annual_income
+
+if "annual_expense_inputs" not in st.session_state:
+    st.session_state.annual_expense_inputs = default_annual_expense
+
+if "annual_deduction_inputs" not in st.session_state:
+    st.session_state.annual_deduction_inputs = default_annual_deductions
 
 for label in month_labels:
     if label not in st.session_state.monthly_records:
@@ -117,6 +231,25 @@ for label in month_labels:
             "checklist": {},
             "actual_payments": {}
         }
+
+# Pre-populate Option A for Month 1 (ส.ค. 26) as selected by the user
+m1_label = "Month 1 (ส.ค. 26)"
+if m1_label in st.session_state.monthly_records:
+    record = st.session_state.monthly_records[m1_label]
+    if not record["actual_payments"]:
+        # Pre-set checklist tasks to done
+        record["checklist"]["p1_fortress"] = True
+        record["checklist"]["p2_ammo"] = True
+        record["checklist"]["debt_P.3 Kbnk Boss Fight"] = True
+        record["checklist"]["free_OT Income"] = True
+        record["checklist"]["free_Freelance Design"] = True
+        record["checklist"]["p5_parachute"] = True
+        record["checklist"]["p6_happiness"] = True
+        
+        # Override actual cash flow values based on Option A mathematics
+        record["actual_payments"]["OT Income"] = 10000.0
+        record["actual_payments"]["Emergency Parachute"] = 8180.0
+        record["actual_payments"]["Happiness Tank"] = 1520.0
 
 # ==========================================
 # DIALOG MODALS FOR DATA EDITING (TAB 2)
@@ -411,15 +544,328 @@ for job in st.session_state.freelance_list:
 supp_inflow = raw_supp_inflow_global * 0.50 if income_volatility else raw_supp_inflow_global
 total_inflow = monthly_income + supp_inflow
 
+# Helper to render the 4 metrics beautifully
+def render_metric_card(title, value, subtext, color_class):
+    border_color = "rgba(57, 231, 137, 0.4)" if "green" in color_class else "rgba(239, 68, 68, 0.4)" if "red" in color_class else "rgba(217, 70, 239, 0.4)" if "pink" in color_class else "rgba(236, 72, 153, 0.55)"
+    raw_html = f"""
+    <div class="pocket-card" style="border-color: {border_color}; background: rgba(19, 23, 31, 0.6); padding: 1.25rem; height: 100%;">
+        <div style="font-size: 0.8rem; color: #64748B; font-weight: bold; font-family: 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: 0.05em;">{title}</div>
+        <div class="pocket-amount {color_class}" style="font-size: 1.75rem; margin: 6px 0;">฿{value:,.2f}</div>
+        <div style="font-size: 0.72rem; color: #94A3B8;">{subtext}</div>
+    </div>
+    """
+    return " ".join([line.strip() for line in raw_html.split("\n") if line.strip()])
+
+def render_tax_brackets_bar(active_rate):
+    rates = [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0]
+    steps_html = ""
+    for r in rates:
+        is_active = r == active_rate
+        bg_color = "rgba(57, 231, 137, 0.2)" if is_active else "rgba(255, 255, 255, 0.02)"
+        border_color = "#39E789" if is_active else "rgba(255, 255, 255, 0.05)"
+        text_color = "#39E789" if is_active else "#64748B"
+        glow = "box-shadow: 0 0 10px rgba(57, 231, 137, 0.4);" if is_active else ""
+        
+        item_html = f"""
+        <div style="flex: 1; text-align: center; padding: 6px; background: {bg_color}; border: 1px solid {border_color}; border-radius: 6px; margin: 0 2px; {glow}">
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; font-weight: bold; color: {text_color};">{r:.0f}%</span>
+        </div>
+        """
+        steps_html += " ".join([line.strip() for line in item_html.split("\n") if line.strip()])
+    
+    wrapper_html = f"""
+    <div style="display: flex; justify-content: space-between; margin-top: 10px;">
+        {steps_html}
+    </div>
+    """
+    return " ".join([line.strip() for line in wrapper_html.split("\n") if line.strip()])
+
 # ==========================================
 # TABS SETUP WITH PLACEHOLDERS
 # ==========================================
-tab1, tab2, tab3, tab4 = st.tabs([
+tab0, tab1, tab2, tab3, tab4 = st.tabs([
+    "📊 แผนการเงิน & ภาษีรายปี (Annual Sandbox)",
     "📱 5+1 CLOUD POCKETS (ผู้ช่วยรายเดือน)", 
     "⚙️ จัดการข้อมูล (รายรับเสริม & หนี้สิน)",
     "💳 รายละเอียดหนี้สินและการเติบโต", 
     "🌌 แผนเกษียณเป้าหมาย (Retirement Plan)"
 ])
+
+with tab0:
+    st.markdown("### 📊 Annual Financial & Tax Sandbox")
+    st.markdown("วิเคราะห์และวางแผนงบประมาณรายปีพร้อมการคำนวณภาษีเงินได้บุคคลธรรมดาแยกมาตรา 40(1) - 40(8) แบบเรียลไทม์")
+    
+    # 1. Math engine computations
+    # Gross Income
+    i1_val = st.session_state.annual_income_inputs["40(1)"]["val"]
+    i2_val = st.session_state.annual_income_inputs["40(2)"]["val"]
+    i3_val = st.session_state.annual_income_inputs["40(3)"]["val"]
+    i4_val = st.session_state.annual_income_inputs["40(4)"]["val"]
+    i5_val = st.session_state.annual_income_inputs["40(5)"]["val"]
+    i6_val = st.session_state.annual_income_inputs["40(6)"]["val"]
+    i7_val = st.session_state.annual_income_inputs["40(7)"]["val"]
+    i8_val = st.session_state.annual_income_inputs["40(8)"]["val"]
+    
+    total_gross = i1_val + i2_val + i3_val + i4_val + i5_val + i6_val + i7_val + i8_val
+    
+    # Deductible Expenses
+    # 40(1) and 40(2) combined cap 100k standard
+    type1 = st.session_state.annual_income_inputs["40(1)"]["deduct_type"]
+    type2 = st.session_state.annual_income_inputs["40(2)"]["deduct_type"]
+    exp1 = i1_val * 0.50 if type1 == "เหมา" else st.session_state.annual_income_inputs["40(1)"]["actual_exp"]
+    exp2 = i2_val * 0.50 if type2 == "เหมา" else st.session_state.annual_income_inputs["40(2)"]["actual_exp"]
+    
+    if type1 == "เหมา" and type2 == "เหมา":
+        deduct_1_2 = min(100000.0, exp1 + exp2)
+    else:
+        deduct_1_2 = exp1 + exp2
+        
+    # 40(3) Copyright
+    type3 = st.session_state.annual_income_inputs["40(3)"]["deduct_type"]
+    deduct_3 = min(100000.0, i3_val * 0.50) if type3 == "เหมา" else st.session_state.annual_income_inputs["40(3)"]["actual_exp"]
+    
+    # 40(5) Rental standard 30%
+    type5 = st.session_state.annual_income_inputs["40(5)"]["deduct_type"]
+    deduct_5 = i5_val * 0.30 if type5 == "เหมา" else st.session_state.annual_income_inputs["40(5)"]["actual_exp"]
+    
+    # 40(6) Professional standard 30%
+    type6 = st.session_state.annual_income_inputs["40(6)"]["deduct_type"]
+    deduct_6 = i6_val * 0.30 if type6 == "เหมา" else st.session_state.annual_income_inputs["40(6)"]["actual_exp"]
+    
+    # 40(7) Construction standard 60%
+    type7 = st.session_state.annual_income_inputs["40(7)"]["deduct_type"]
+    deduct_7 = i7_val * 0.60 if type7 == "เหมา" else st.session_state.annual_income_inputs["40(7)"]["actual_exp"]
+    
+    # 40(8) Business standard 60%
+    type8 = st.session_state.annual_income_inputs["40(8)"]["deduct_type"]
+    deduct_8 = i8_val * 0.60 if type8 == "เหมา" else st.session_state.annual_income_inputs["40(8)"]["actual_exp"]
+    
+    total_deduct_exp = deduct_1_2 + deduct_3 + deduct_5 + deduct_6 + deduct_7 + deduct_8
+    net_income_before_ded = max(0.0, total_gross - total_deduct_exp)
+    
+    # Tax Deductions
+    personal_ded = 60000.0
+    soc_sec = st.session_state.annual_deduction_inputs["social_security"]
+    life_ins = st.session_state.annual_deduction_inputs["life_insurance"]
+    health_ins = st.session_state.annual_deduction_inputs["health_insurance"]
+    
+    insurance_ded = min(100000.0, life_ins + min(25000.0, health_ins))
+    
+    ssf_val = min(st.session_state.annual_deduction_inputs["ssf"], min(200000.0, total_gross * 0.30))
+    rmf_val = min(st.session_state.annual_deduction_inputs["rmf"], min(500000.0, total_gross * 0.30))
+    thaiesg_val = min(st.session_state.annual_deduction_inputs["thaiesg"], min(300000.0, total_gross * 0.30))
+    
+    retirement_cap = min(500000.0, ssf_val + rmf_val)
+    
+    total_tax_deductions = personal_ded + soc_sec + insurance_ded + retirement_cap + thaiesg_val
+    taxable_inc = max(0.0, net_income_before_ded - total_tax_deductions)
+    
+    # Progressive Tax Calculation
+    tax_bill = 0.0
+    brackets = [
+        (150000, 0.00),
+        (300000, 0.05),
+        (500000, 0.10),
+        (750000, 0.15),
+        (1000000, 0.20),
+        (2000000, 0.25),
+        (5000000, 0.30),
+        (float('inf'), 0.35)
+    ]
+    
+    rem_taxable = taxable_inc
+    prev_limit = 0
+    active_rate = 0.0
+    for limit, rate in brackets:
+        r_size = limit - prev_limit
+        if rem_taxable > r_size:
+            tax_bill += r_size * rate
+            rem_taxable -= r_size
+            prev_limit = limit
+        else:
+            tax_bill += rem_taxable * rate
+            active_rate = rate * 100.0
+            break
+            
+    # Compute Top Metrics
+    exp_fixed = st.session_state.annual_expense_inputs["fixed"]
+    exp_var = st.session_state.annual_expense_inputs["variable"]
+    exp_interest = st.session_state.annual_expense_inputs["debt_interest"]
+    
+    total_expenses = exp_fixed + exp_var + exp_interest + tax_bill
+    total_investments = insurance_ded + retirement_cap + thaiesg_val
+    remaining_balance = total_gross - total_expenses - total_investments
+    
+    # 2. Render 4 shortcut summary cards
+    m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+    with m_col1:
+        st.markdown(render_metric_card("รายได้รวมทั้งปี (Total Income)", total_gross, "รวมมาตรา 40(1) ถึง 40(8)", "amount-green"), unsafe_allow_html=True)
+    with m_col2:
+        st.markdown(render_metric_card("รายจ่ายรวมทั้งปี (Total Expenses)", total_expenses, f"ฟิกซ์ + ผันแปร + ภาษี ฿{tax_bill:,.0f}", "amount-red"), unsafe_allow_html=True)
+    with m_col3:
+        st.markdown(render_metric_card("เงินลงทุนรวมทั้งปี (Total Investments)", total_investments, "กองทุนลดหย่อนภาษี + ประกัน", "amount-pink"), unsafe_allow_html=True)
+    with m_col4:
+        st.markdown(render_metric_card("เงินคงเหลือรวมทั้งปี (Remaining Balance)", remaining_balance, "รายรับหักรายจ่ายและการลงทุน", "amount-magenta"), unsafe_allow_html=True)
+        
+    st.markdown("---")
+    
+    # 3. Two columns for input forms and Tax visuals
+    col_left, col_right = st.columns([6, 4])
+    
+    with col_left:
+        st.markdown("#### 💼 ตารางกรอกรายรับ มาตรา 40 (Income Table)")
+        
+        income_types = [
+            ("40(1)", "มาตรา 40(1) เงินเดือน / ค่าจ้างพึงประเมิน"),
+            ("40(2)", "มาตรา 40(2) ฟรีแลนซ์ / รับจ้าง / ค่านายหน้า"),
+            ("40(3)", "มาตรา 40(3) ค่าลิขสิทธิ์ / สิทธิบัตร / กู๊ดวิลล์"),
+            ("40(4)", "มาตรา 40(4) ดอกเบี้ย / เงินปันผล / คริปโต"),
+            ("40(5)", "มาตรา 40(5) รายได้จากการเช่าทรัพย์สิน"),
+            ("40(6)", "มาตรา 40(6) วิชาชีพอิสระ (แพทย์/กฎหมาย/บัญชี)"),
+            ("40(7)", "มาตรา 40(7) งานรับเหมาก่อสร้างและจัดหาวัสดุ"),
+            ("40(8)", "มาตรา 40(8) รายได้จากธุรกิจ การค้า เกษตรกรรม")
+        ]
+        
+        for code, label_name in income_types:
+            r_col1, r_col2, r_col3, r_col4 = st.columns([2.5, 1.5, 1.0, 1.0])
+            with r_col1:
+                st.markdown(f"<div style='font-family: monospace; font-size: 0.85rem; padding-top: 25px;'>{label_name}</div>", unsafe_allow_html=True)
+            with r_col2:
+                v_val = st.number_input(
+                    "จำนวนเงินต่อปี (฿)", 
+                    min_value=0.0, 
+                    value=float(st.session_state.annual_income_inputs[code]["val"]), 
+                    step=1000.0, 
+                    key=f"ann_inc_val_{code}"
+                )
+                if v_val != st.session_state.annual_income_inputs[code]["val"]:
+                    st.session_state.annual_income_inputs[code]["val"] = v_val
+                    save_data_auto()
+                    st.rerun()
+            with r_col3:
+                if code in ["40(4)"]:
+                    st.markdown("<div style='font-size: 0.72rem; color: #64748B; padding-top: 35px; text-align: center;'>หักค่าใช้จ่ายไม่ได้</div>", unsafe_allow_html=True)
+                else:
+                    d_type = st.selectbox(
+                        "ประเภทหัก", 
+                        options=["หักเหมา", "ตามจริง"], 
+                        index=0 if st.session_state.annual_income_inputs[code]["deduct_type"] == "เหมา" else 1,
+                        key=f"ann_inc_dt_{code}"
+                    )
+                    mapping = {"หักเหมา": "เหมา", "ตามจริง": "จริง"}
+                    if mapping[d_type] != st.session_state.annual_income_inputs[code]["deduct_type"]:
+                        st.session_state.annual_income_inputs[code]["deduct_type"] = mapping[d_type]
+                        save_data_auto()
+                        st.rerun()
+            with r_col4:
+                if code not in ["40(4)"] and st.session_state.annual_income_inputs[code]["deduct_type"] == "จริง":
+                    act_exp = st.number_input(
+                        "ค่าใช้จ่ายจริง (฿)", 
+                        min_value=0.0, 
+                        value=float(st.session_state.annual_income_inputs[code]["actual_exp"]), 
+                        step=500.0, 
+                        key=f"ann_inc_ae_{code}"
+                    )
+                    if act_exp != st.session_state.annual_income_inputs[code]["actual_exp"]:
+                        st.session_state.annual_income_inputs[code]["actual_exp"] = act_exp
+                        save_data_auto()
+                        st.rerun()
+                else:
+                    st.write("")
+            st.markdown("<hr style='margin: 4px 0; border-color: rgba(255,255,255,0.01);'>", unsafe_allow_html=True)
+            
+        st.markdown("#### 💸 รายจ่ายทั่วไปประจำปี (Annual Operating Expenses)")
+        exp_col1, exp_col2, exp_col3 = st.columns(3)
+        with exp_col1:
+            val_fixed = st.number_input("รายจ่ายคงที่ต่อปี (฿)", min_value=0.0, value=float(exp_fixed), step=1000.0)
+            if val_fixed != exp_fixed:
+                st.session_state.annual_expense_inputs["fixed"] = val_fixed
+                save_data_auto()
+                st.rerun()
+        with exp_col2:
+            val_var = st.number_input("รายจ่ายกินใช้ต่อปี (฿)", min_value=0.0, value=float(exp_var), step=1000.0)
+            if val_var != exp_var:
+                st.session_state.annual_expense_inputs["variable"] = val_var
+                save_data_auto()
+                st.rerun()
+        with exp_col3:
+            val_interest = st.number_input("ดอกเบี้ยจ่ายหนี้สินต่อปี (฿)", min_value=0.0, value=float(exp_interest), step=500.0)
+            if val_interest != exp_interest:
+                st.session_state.annual_expense_inputs["debt_interest"] = val_interest
+                save_data_auto()
+                st.rerun()
+                
+    with col_right:
+        st.markdown("#### 🛡️ เงินลงทุน & ค่าลดหย่อนภาษี (Deductions & Investments)")
+        
+        val_soc = st.number_input("เงินสมทบประกันสังคมรายปี (฿)", min_value=0.0, max_value=9000.0, value=float(soc_sec), step=500.0)
+        if val_soc != soc_sec:
+            st.session_state.annual_deduction_inputs["social_security"] = val_soc
+            save_data_auto()
+            st.rerun()
+            
+        val_life = st.number_input("เบี้ยประกันชีวิตทั่วไปสะสม (฿)", min_value=0.0, value=float(life_ins), step=1000.0)
+        if val_life != life_ins:
+            st.session_state.annual_deduction_inputs["life_insurance"] = val_life
+            save_data_auto()
+            st.rerun()
+            
+        val_health = st.number_input("เบี้ยประกันสุขภาพสะสม (฿)", min_value=0.0, value=float(health_ins), step=1000.0)
+        if val_health != health_ins:
+            st.session_state.annual_deduction_inputs["health_insurance"] = val_health
+            save_data_auto()
+            st.rerun()
+            
+        val_ssf = st.number_input("ซื้อกองทุนลดหย่อนภาษี SSF (฿)", min_value=0.0, value=float(st.session_state.annual_deduction_inputs["ssf"]), step=5000.0)
+        if val_ssf != st.session_state.annual_deduction_inputs["ssf"]:
+            st.session_state.annual_deduction_inputs["ssf"] = val_ssf
+            save_data_auto()
+            st.rerun()
+            
+        val_rmf = st.number_input("ซื้อกองทุนเพื่อการเกษียณ RMF (฿)", min_value=0.0, value=float(st.session_state.annual_deduction_inputs["rmf"]), step=5000.0)
+        if val_rmf != st.session_state.annual_deduction_inputs["rmf"]:
+            st.session_state.annual_deduction_inputs["rmf"] = val_rmf
+            save_data_auto()
+            st.rerun()
+            
+        val_esg = st.number_input("ซื้อกองทุนยั่งยืน ThaiESG (฿)", min_value=0.0, value=float(st.session_state.annual_deduction_inputs["thaiesg"]), step=5000.0)
+        if val_esg != st.session_state.annual_deduction_inputs["thaiesg"]:
+            st.session_state.annual_deduction_inputs["thaiesg"] = val_esg
+            save_data_auto()
+            st.rerun()
+            
+        st.markdown("<br>", unsafe_allow_html=True)
+        
+        st.markdown("<h5 style='color: #39E789; font-family: monospace; font-weight: bold;'>⚡ PROGRESSIVE TAX BRACKET GAUGE</h5>", unsafe_allow_html=True)
+        st.markdown(render_tax_brackets_bar(active_rate), unsafe_allow_html=True)
+        
+        tax_summary_html = f"""
+        <div class="pocket-card pocket-border-green" style="margin-top: 1rem; padding: 1rem; background: rgba(19, 23, 31, 0.7); height: auto;">
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; color: #64748B; margin-bottom: 6px;">TAX CALCULATION SUMMARY</div>
+            <div style="display: flex; justify-content: space-between; font-size: 0.85rem; line-height: 1.6;">
+                <span style="color: #94A3B8;">เงินได้พึงประเมินรวมทั้งปี:</span>
+                <span style="color: #F1F5F9; font-weight: bold;">฿{total_gross:,.2f}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 0.85rem; line-height: 1.6;">
+                <span style="color: #94A3B8;">หักค่าใช้จ่ายตามมาตรา:</span>
+                <span style="color: #EF4444; font-weight: bold;">-฿{total_deduct_exp:,.2f}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 0.85rem; line-height: 1.6;">
+                <span style="color: #94A3B8;">หักค่าลดหย่อนภาษีรวม:</span>
+                <span style="color: #EF4444; font-weight: bold;">-฿{total_tax_deductions:,.2f}</span>
+            </div>
+            <hr style="margin: 6px 0; border-color: rgba(255,255,255,0.05);">
+            <div style="display: flex; justify-content: space-between; font-size: 0.9rem; font-weight: bold;">
+                <span style="color: #39E789;">เงินได้สุทธิที่ต้องคิดภาษี:</span>
+                <span style="color: #39E789;">฿{taxable_inc:,.2f}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-size: 0.95rem; font-weight: bold; margin-top: 4px;">
+                <span style="color: #EC4899;">ประมาณการภาษีเงินได้ที่ต้องจ่าย:</span>
+                <span style="color: #EC4899;">฿{tax_bill:,.2f}</span>
+            </div>
+        </div>
+        """
+        st.markdown(" ".join([line.strip() for line in tax_summary_html.split("\n") if line.strip()]), unsafe_allow_html=True)
 
 with tab1:
     tab1_container = st.container()
@@ -427,7 +873,7 @@ with tab1:
 with tab2:
     st.markdown("### ⚙️ Financial Data Input Center")
     
-    if "GITHUB_TOKEN" not in st.secrets:
+    if not get_secret("GITHUB_TOKEN"):
         st.markdown("""
         <div style="background: rgba(245, 158, 11, 0.08); border: 1.2px solid rgba(245, 158, 11, 0.3); border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem;">
             <span style="color: #F59E0B; font-weight: bold; font-family: monospace;">🔒 เปิดระบบบันทึกอัตโนมัติ (Auto-Save to GitHub)</span>
@@ -597,6 +1043,25 @@ with tab2:
                     st.rerun()
                 else:
                     st.error("กรุณาระบุชื่อบัญชี/รายการหนี้สิน")
+
+    st.markdown("---")
+    st.markdown("<h4 style='color: #39E789; font-family: monospace;'>📲 ตั้งค่าเลขพร้อมเพย์ & บัญชีรับโอน (Smart Recipient Settings)</h4>", unsafe_allow_html=True)
+    st.markdown("<p style='font-size: 0.8rem; color: #94A3B8; margin-top: -6px;'>กำหนดเบอร์โทรศัพท์/เลขประจำตัวประชาชนสำหรับสร้าง PromptPay QR Code และปุ่มคัดลอกด่วนในแต่ละกระปุก</p>", unsafe_allow_html=True)
+    
+    rec_cols = st.columns(2)
+    all_pockets = ["Fuel & Fortress", "Daily Ammo", "Emergency Parachute", "Happiness Tank"] + [d["Debt Name"] for d in st.session_state.liabilities_list]
+    for idx, p_name in enumerate(all_pockets):
+        c_idx = idx % 2
+        with rec_cols[c_idx]:
+            cur_target = st.session_state.recipient_info.get(p_name, {}).get("target", "0812345678")
+            new_target = st.text_input(f"พร้อมเพย์ / เลขบัญชี: {p_name}", value=cur_target, key=f"rec_target_input_{p_name}")
+            if new_target != cur_target:
+                if p_name not in st.session_state.recipient_info:
+                    st.session_state.recipient_info[p_name] = {"type": "พร้อมเพย์", "target": new_target}
+                else:
+                    st.session_state.recipient_info[p_name]["target"] = new_target
+                save_data_auto()
+                st.rerun()
 
 with tab3:
     tab3_container = st.container()
@@ -870,6 +1335,63 @@ with tab1_container:
     # Retrieve current active month persistent status
     month_record = st.session_state.monthly_records[active_month_str]
     
+    # ⚡ SMART ONE-TAP TRANSFER HUB (HYBRID OPTION A + C)
+    with st.expander(f"⚡ SMART ONE-TAP TRANSFER HUB: {active_month_str.upper()}", expanded=True):
+        st.markdown("<p style='font-size: 0.82rem; color: #94A3B8; margin-top: -6px; margin-bottom: 12px;'>สแกน QR Code หรือกดคัดลอกยอดเงินเพื่อโอนเข้าแต่ละกระปุกได้ทันทีใน 2 แตะ (ไม่ต้องคิดเลขและพิมพ์ยอดเอง)</p>", unsafe_allow_html=True)
+        
+        # Outflow transfer items for this month (debts + P.1 + P.2 + P.5 + P.6)
+        transfer_items = [t for t in active_tasks if not t["id"].startswith("free_") and t["default_val"] > 0]
+        
+        if transfer_items:
+            # Render items in 3-column rows
+            num_cols = min(3, len(transfer_items))
+            hub_cols = st.columns(num_cols)
+            
+            for idx, t in enumerate(transfer_items):
+                col_idx = idx % num_cols
+                with hub_cols[col_idx]:
+                    pocket_name = t["pocket_name"]
+                    rec_info = st.session_state.recipient_info.get(pocket_name, {"type": "พร้อมเพย์", "target": "0812345678"})
+                    target_account = rec_info.get("target", "0812345678")
+                    
+                    current_val = month_record["actual_payments"].get(pocket_name, t["default_val"])
+                    is_done = month_record["checklist"].get(t["id"], False)
+                    
+                    qr_img_url = generate_promptpay_qr_url(target_account, current_val)
+                    
+                    border_glow = "rgba(57, 231, 137, 0.5)" if is_done else "rgba(236, 72, 153, 0.45)" if "Happiness" in pocket_name else "rgba(57, 231, 137, 0.25)"
+                    badge_html = "<span style='color: #39E789; font-size: 0.72rem; font-weight: bold; background: rgba(57,231,137,0.12); border: 1px solid #39E789; padding: 2px 8px; border-radius: 4px;'>✅ โอนแล้ว</span>" if is_done else "<span style='color: #F59E0B; font-size: 0.72rem; font-weight: bold; background: rgba(245,158,11,0.12); border: 1px solid #F59E0B; padding: 2px 8px; border-radius: 4px;'>⏳ รอโอน</span>"
+                    
+                    card_html = f"""
+                    <div class="pocket-card" style="border-color: {border_glow}; background: rgba(19, 23, 31, 0.75); padding: 1rem; margin-bottom: 0.75rem; text-align: center;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <span style="font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; font-weight: bold; color: #F1F5F9;">{pocket_name}</span>
+                            {badge_html}
+                        </div>
+                        <div style="font-family: 'JetBrains Mono', monospace; font-size: 1.35rem; font-weight: bold; color: #39E789; margin: 4px 0;">฿{current_val:,.2f}</div>
+                        <div style="font-size: 0.72rem; color: #64748B; margin-bottom: 8px;">พร้อมเพย์: <span style="color: #94A3B8; font-family: monospace;">{target_account}</span></div>
+                        <div style="background: white; border-radius: 8px; padding: 6px; display: inline-block; margin-bottom: 6px;">
+                            <img src="{qr_img_url}" width="135" height="135" style="display: block;" />
+                        </div>
+                    </div>
+                    """
+                    st.markdown(" ".join([line.strip() for line in card_html.split("\n") if line.strip()]), unsafe_allow_html=True)
+                    
+                    # Quick Copy Display (Option C)
+                    btn_c1, btn_c2 = st.columns(2)
+                    with btn_c1:
+                        st.code(f"{current_val:.2f}", language="text")
+                    with btn_c2:
+                        st.code(target_account, language="text")
+                        
+                    # Toggle transfer complete button
+                    if st.button("✅ มาร์กว่าโอนแล้ว" if not is_done else "↩️ ยกเลิกการโอน", key=f"hub_pay_toggle_{t['id']}_{active_month_str}", use_container_width=True):
+                        st.session_state.monthly_records[active_month_str]["checklist"][t["id"]] = not is_done
+                        save_data_auto()
+                        st.rerun()
+                        
+        st.markdown("<br>", unsafe_allow_html=True)
+
     col_chk_list, col_chk_radial = st.columns([7, 3])
     
     with col_chk_list:
